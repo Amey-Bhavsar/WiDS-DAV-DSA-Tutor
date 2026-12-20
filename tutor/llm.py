@@ -10,6 +10,7 @@ import time
 from tutor import config
 
 _client = None
+LOG: list[dict] = []
 
 
 def get_client():
@@ -33,16 +34,53 @@ def chat(messages: list[dict], model: str | None = None, temperature: float = 0.
 
     messages: e.g. [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}]
     """
-    # TODO (Task 0, Level 1)
-    # 1. client = get_client()
-    # 2. call client.chat.completions.create(model=..., messages=..., temperature=..., max_tokens=...)
-    # 3. return the text of the reply: response.choices[0].message.content (use "" if it is None)
-    # Bonus: free tiers sometimes refuse with a "rate limit" error. Wrap the call in a loop that
-    #        retries `retries` times, waiting a few seconds (time.sleep) between attempts.
     model = model or config.LLM_MODEL
     if not model:
         raise RuntimeError("LLM_MODEL is not set in your .env")
-    raise NotImplementedError("Task 0: implement chat()")
+    client = get_client()
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        t0 = time.perf_counter()
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            elapsed = time.perf_counter() - t0
+            usage = getattr(response, "usage", None)
+            LOG.append({
+                "model": model,
+                "latency_s": elapsed,
+                "prompt_tokens": getattr(usage, "prompt_tokens", None) if usage else None,
+                "completion_tokens": getattr(usage, "completion_tokens", None) if usage else None,
+            })
+            content = response.choices[0].message.content
+            return content if content is not None else ""
+        except Exception:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(5 * (2 ** attempt))
+
+
+def summary() -> dict:
+    """Print and return aggregate stats over LOG."""
+    n = len(LOG)
+    if n == 0:
+        print("No LLM calls logged yet.")
+        return {"calls": 0, "avg_latency_s": 0.0, "total_prompt_tokens": 0, "total_completion_tokens": 0}
+    avg_lat = sum(r["latency_s"] for r in LOG) / n
+    prompt_toks = sum(r["prompt_tokens"] or 0 for r in LOG)
+    comp_toks = sum(r["completion_tokens"] or 0 for r in LOG)
+    print(f"Calls: {n} | Avg latency: {avg_lat:.2f}s | "
+          f"Total tokens: {prompt_toks + comp_toks} (prompt={prompt_toks}, completion={comp_toks})")
+    return {
+        "calls": n,
+        "avg_latency_s": avg_lat,
+        "total_prompt_tokens": prompt_toks,
+        "total_completion_tokens": comp_toks,
+    }
 
 
 def ask(question: str, system: str = "You are a helpful tutor for data structures and algorithms.") -> str:
